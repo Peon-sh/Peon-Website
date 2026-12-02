@@ -6,6 +6,12 @@ overrides:
   nanoid: ">=3.3.18"
   source-map-js: ">=1.2.2"
 
+peerDependencyRules:
+  allowedVersions:
+    eslint-plugin-react>eslint: "10"
+    eslint-plugin-import>eslint: "10"
+    eslint-plugin-jsx-a11y>eslint: "10"
+
 allowBuilds:
   esbuild: true
   sharp: false
