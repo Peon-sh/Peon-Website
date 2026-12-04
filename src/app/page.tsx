@@ -19,9 +19,9 @@ import { FinalCta } from "@/components/marketing/landing/closing"
 export const dynamic = "force-static"
 
 export const metadata: Metadata = {
-  title: { absolute: "Open Source Docker Hosting & Deployment Platform | Peon" },
+  title: { absolute: "Peon — Open Source Docker Hosting & Deployment Platform" },
   description:
-    "Open source deployment platform for your own servers. Git push deploys, Docker hosting, unlimited team members. Self-hosted Vercel alternative.",
+    "Peon is an open-source deployment platform for your own servers, Git push deploys, Docker hosting, unlimited team members, the self-hosted Vercel alternative.",
   keywords: [
     "open source PaaS",
     "open source Vercel alternative",
