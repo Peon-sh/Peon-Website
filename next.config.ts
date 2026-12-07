@@ -30,6 +30,16 @@ const nextConfig: NextConfig = {
         destination: "/blogs/create-a-digitalocean-droplet-and-connect-it-to-peon",
         permanent: true,
       },
+      {
+        source: "/blogs/handle-docker-logs-production",
+        destination: "/blogs/docker-logs-best-practices",
+        permanent: true,
+      },
+      {
+        source: "/blogs/open-source-vercel-alternatives",
+        destination: "/blogs/vercel-alternative-self-hosted",
+        permanent: true,
+      },
     ];
   },
 };
