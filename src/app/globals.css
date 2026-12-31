@@ -442,3 +442,8 @@
 .prose-blog a:hover {
   text-decoration: underline;
 }
+
+.prose-blog img {
+  max-width: 100%;
+  height: auto;
+}

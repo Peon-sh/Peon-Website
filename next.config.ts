@@ -8,6 +8,15 @@ const nextConfig: NextConfig = {
   },
   // Keep canonical/robots/description in <head> for all UAs (Ahrefs, Chrome, etc.).
   htmlLimitedBots: /.*/,
+  images: {
+    remotePatterns: [
+      {
+        protocol: "https",
+        hostname: "peon-sh-public.peon.sh",
+        pathname: "/blog/**",
+      },
+    ],
+  },
   async redirects() {
     return [
       {

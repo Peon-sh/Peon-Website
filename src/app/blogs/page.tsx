@@ -1,11 +1,12 @@
 import type { Metadata } from 'next';
 import { SiteHeader } from '@/components/marketing/site-header';
 import { SiteFooter } from '@/components/marketing/site-footer';
+import { BlogCardImage } from '@/components/marketing/blog-image';
 import { groupPostsByTag, listPublishedPosts } from '@/lib/blog';
 import { publicEnv } from '@/lib/env';
 import { defaultOgImage } from '@/lib/og';
 
-export const dynamic = 'force-dynamic';
+export const revalidate = 300;
 
 export const metadata: Metadata = {
   title: { absolute: 'Self-Hosting Guides, Fixes & Comparisons | Peon Blog' },
@@ -61,6 +62,9 @@ export default async function BlogIndexPage() {
   const posts = await listPublishedPosts();
   const groups = groupPostsByTag(posts);
   const jsonLd = buildBlogIndexJsonLd(publicEnv.siteUrl);
+  const lcpSlug = groups
+    .flatMap((group) => group.posts)
+    .find((post) => post.featuredImage?.url)?.slug;
 
   return (
     <div className="flex min-h-screen flex-col">
@@ -80,50 +84,59 @@ export default async function BlogIndexPage() {
         {posts.length === 0 ? (
           <p className="mt-14 text-sm text-muted-foreground">No published posts yet.</p>
         ) : (
-          groups.map(({ tag, posts: groupPosts }) => (
-            <section key={tag?.slug ?? 'untagged'} className="mt-14">
+          groups.map(({ tag, posts: groupPosts }, groupIndex) => (
+            <section
+              key={tag?.slug ?? 'untagged'}
+              className={
+                groupIndex === 0
+                  ? 'mt-14'
+                  : 'mt-14 [content-visibility:auto] [contain-intrinsic-size:auto_1200px]'
+              }
+            >
               <h2 className="text-sm font-medium text-phosphor">
                 {tag?.name ?? 'Articles'} · {groupPosts.length}
               </h2>
               <div className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-                {groupPosts.map((post) => (
-                  <a
-                    key={post.slug}
-                    href={`/blogs/${post.slug}`}
-                    className="group overflow-hidden rounded-lg border border-border bg-card transition-colors hover:border-border-bright"
-                  >
-                    <div className="aspect-[16/10] overflow-hidden border-b border-border bg-[#050807]">
-                      {post.featuredImage?.url ? (
-                        // eslint-disable-next-line @next/next/no-img-element -- R2 CDN URLs
-                        <img
-                          src={post.featuredImage.url}
-                          alt={post.featuredImage.alt || post.title}
-                          className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
-                          loading="lazy"
-                        />
-                      ) : (
-                        <div className="flex h-full items-center justify-center text-xs text-faint">
-                          peon
-                        </div>
-                      )}
-                    </div>
-                    <div className="p-5">
-                      <h3 className="text-sm font-semibold leading-snug">
-                        {post.title}
-                      </h3>
-                      {post.excerpt ? (
-                        <p className="mt-2 line-clamp-3 text-xs leading-relaxed text-muted-foreground">
-                          {post.excerpt}
+                {groupPosts.map((post) => {
+                  const isLcp = post.slug === lcpSlug;
+
+                  return (
+                    <a
+                      key={post.slug}
+                      href={`/blogs/${post.slug}`}
+                      className="group overflow-hidden rounded-lg border border-border bg-card transition-colors hover:border-border-bright"
+                    >
+                      <div className="relative aspect-[16/10] overflow-hidden border-b border-border bg-[#050807]">
+                        {post.featuredImage?.url ? (
+                          <BlogCardImage
+                            src={post.featuredImage.url}
+                            alt={post.featuredImage.alt || post.title}
+                            priority={isLcp}
+                          />
+                        ) : (
+                          <div className="flex h-full items-center justify-center text-xs text-faint">
+                            peon
+                          </div>
+                        )}
+                      </div>
+                      <div className="p-5">
+                        <h3 className="text-sm font-semibold leading-snug">
+                          {post.title}
+                        </h3>
+                        {post.excerpt ? (
+                          <p className="mt-2 line-clamp-3 text-xs leading-relaxed text-muted-foreground">
+                            {post.excerpt}
+                          </p>
+                        ) : null}
+                        <p className="mt-3 text-xs text-faint">
+                          {formatDate(post.publishedAt)}
+                          {post.publishedAt ? ' · ' : ''}
+                          {post.readingMinutes} min read
                         </p>
-                      ) : null}
-                      <p className="mt-3 text-xs text-faint">
-                        {formatDate(post.publishedAt)}
-                        {post.publishedAt ? ' · ' : ''}
-                        {post.readingMinutes} min read
-                      </p>
-                    </div>
-                  </a>
-                ))}
+                      </div>
+                    </a>
+                  );
+                })}
               </div>
             </section>
           ))
