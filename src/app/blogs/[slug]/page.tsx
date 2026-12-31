@@ -8,10 +8,16 @@ import {
   relatedPublishedPosts,
 } from '@/lib/blog';
 import { AppCtaLink } from '@/components/marketing/app-cta-link';
+import { BlogHeroImage } from '@/components/marketing/blog-image';
 import { publicEnv } from '@/lib/env';
 import { defaultOgImage } from '@/lib/og';
 
-export const dynamic = 'force-dynamic';
+export const revalidate = 300;
+export const dynamicParams = true;
+
+export function generateStaticParams() {
+  return [];
+}
 
 const ABSOLUTE_TITLE_SLUGS = new Set([
   'docker-networking-explained',
@@ -133,11 +139,9 @@ export default async function BlogPostPage({ params }: Props) {
         ) : null}
 
         {post.featuredImage?.url ? (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img
+          <BlogHeroImage
             src={post.featuredImage.url}
             alt={post.featuredImage.alt || post.title}
-            className="mt-8 max-h-80 w-full rounded-lg border border-border object-cover"
           />
         ) : null}
 

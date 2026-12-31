@@ -60,6 +60,7 @@ export function LogoHorizontal({ className }: { className?: string }) {
       alt="Peon"
       width={160}
       height={72}
+      fetchPriority="low"
       className={cn('shrink-0', className)}
     />
   );

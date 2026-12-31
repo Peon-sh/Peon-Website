@@ -1,5 +1,9 @@
+import { unstable_cache } from 'next/cache';
 import { analyticsQuery } from '@/lib/db/analytics';
 import type { BlogMedia, BlogPostDetail, BlogPostListItem, BlogTag } from './types';
+
+const BLOG_CACHE_TAG = 'blog';
+const BLOG_REVALIDATE_SEC = 300;
 
 type PostRow = {
   id: string;
@@ -7,6 +11,7 @@ type PostRow = {
   slug: string;
   excerpt: string | null;
   body_html?: string;
+  reading_minutes?: number | string | null;
   published_at: Date | null;
   updated_at: Date;
   seo_title: string | null;
@@ -73,7 +78,25 @@ export function normalizeBlogBodyHtml(html: string): string {
     (_full, attrs: string, inner: string) =>
       `<pre${attrs}>${dedentPreInner(inner)}</pre>`,
   );
-  return upgradeHttpResourceUrls(repaired);
+  return lazyLoadBodyImages(upgradeHttpResourceUrls(repaired));
+}
+
+/** Keep in-article screenshots off the LCP critical path. Leaves `<pre>` blocks untouched. */
+function lazyLoadBodyImages(html: string): string {
+  const pres: string[] = [];
+  const withoutPre = html.replace(/<pre\b[\s\S]*?<\/pre>/gi, (block) => {
+    pres.push(block);
+    return `%%PEON_PRE_${pres.length - 1}%%`;
+  });
+
+  const lazy = withoutPre.replace(/<img\b([^>]*?)>/gi, (_full, attrs: string) => {
+    let next = attrs;
+    if (!/\bloading\s*=/i.test(next)) next += ' loading="lazy"';
+    if (!/\bdecoding\s*=/i.test(next)) next += ' decoding="async"';
+    return `<img${next}>`;
+  });
+
+  return lazy.replace(/%%PEON_PRE_(\d+)%%/g, (_, n: string) => pres[Number(n)] ?? '');
 }
 
 function indentOf(line: string): number {
@@ -159,6 +182,13 @@ async function tagsByPostIds(postIds: string[]): Promise<Map<string, BlogTag[]>>
   return map;
 }
 
+function readingMinutesFromRow(row: PostRow, bodyHtml?: string): number {
+  if (bodyHtml) return estimateReadingMinutes(bodyHtml);
+  const fromSql = Number(row.reading_minutes);
+  if (Number.isFinite(fromSql) && fromSql > 0) return Math.max(1, Math.round(fromSql));
+  return estimateReadingMinutes(row.excerpt ?? row.title);
+}
+
 function toListItem(row: PostRow, tags: BlogTag[], bodyHtml?: string): BlogPostListItem {
   return {
     id: row.id,
@@ -167,7 +197,7 @@ function toListItem(row: PostRow, tags: BlogTag[], bodyHtml?: string): BlogPostL
     excerpt: row.excerpt,
     publishedAt: iso(row.published_at),
     updatedAt: row.updated_at.toISOString(),
-    readingMinutes: estimateReadingMinutes(bodyHtml ?? row.excerpt ?? row.title),
+    readingMinutes: readingMinutesFromRow(row, bodyHtml),
     tags,
     featuredImage: media(row.featured_url, row.featured_alt),
   };
@@ -184,10 +214,27 @@ const LIST_SELECT = `
   fm.alt AS featured_alt
 `;
 
-/** Published posts only, newest first. */
-export async function listPublishedPosts(): Promise<BlogPostListItem[]> {
+/** Word count from HTML without transferring the full body to the app. */
+const READING_MINUTES_SQL = `
+  GREATEST(
+    1,
+    ROUND(
+      COALESCE(
+        cardinality(
+          regexp_split_to_array(
+            btrim(regexp_replace(coalesce(p."bodyHtml", ''), '<[^>]+>', ' ', 'g')),
+            '[[:space:]]+'
+          )
+        ),
+        0
+      )::numeric / 200
+    )
+  )::int AS reading_minutes
+`;
+
+async function listPublishedPostsUncached(): Promise<BlogPostListItem[]> {
   const rows = await analyticsQuery<PostRow>(
-    `SELECT ${LIST_SELECT}, p."bodyHtml" AS body_html
+    `SELECT ${LIST_SELECT}, ${READING_MINUTES_SQL}
      FROM "BlogPost" p
      LEFT JOIN "MediaAsset" fm ON fm.id = p."featuredMediaId"
      WHERE p.status = 'PUBLISHED'
@@ -195,8 +242,15 @@ export async function listPublishedPosts(): Promise<BlogPostListItem[]> {
   );
 
   const tags = await tagsByPostIds(rows.map((r) => r.id));
-  return rows.map((row) => toListItem(row, tags.get(row.id) ?? [], row.body_html));
+  return rows.map((row) => toListItem(row, tags.get(row.id) ?? []));
 }
+
+/** Published posts only, newest first. */
+export const listPublishedPosts = unstable_cache(
+  listPublishedPostsUncached,
+  ['blog-list-published'],
+  { tags: [BLOG_CACHE_TAG], revalidate: BLOG_REVALIDATE_SEC },
+);
 
 /** Sitemap / lightweight listing: slug + dates only. */
 export async function listPublishedPostSitemapEntries(): Promise<
@@ -220,7 +274,7 @@ export async function listPublishedPostSitemapEntries(): Promise<
   }));
 }
 
-export async function getPublishedPost(slug: string): Promise<BlogPostDetail | null> {
+async function getPublishedPostUncached(slug: string): Promise<BlogPostDetail | null> {
   const rows = await analyticsQuery<PostRow>(
     `SELECT
        p.id,
@@ -290,18 +344,27 @@ export async function getPublishedPost(slug: string): Promise<BlogPostDetail | n
   };
 }
 
-export async function relatedPublishedPosts(
-  post: BlogPostDetail,
-  count = 3,
+export async function getPublishedPost(slug: string): Promise<BlogPostDetail | null> {
+  return unstable_cache(
+    () => getPublishedPostUncached(slug),
+    ['blog-post', slug],
+    { tags: [BLOG_CACHE_TAG, `${BLOG_CACHE_TAG}-${slug}`], revalidate: BLOG_REVALIDATE_SEC },
+  )();
+}
+
+async function relatedPublishedPostsUncached(
+  postId: string,
+  slug: string,
+  tagIds: string[],
+  count: number,
 ): Promise<BlogPostListItem[]> {
-  const tagIds = post.tags.map((t) => t.id);
   if (tagIds.length === 0) {
-    const all = await listPublishedPosts();
-    return all.filter((p) => p.slug !== post.slug).slice(0, count);
+    const all = await listPublishedPostsUncached();
+    return all.filter((p) => p.slug !== slug).slice(0, count);
   }
 
   const rows = await analyticsQuery<PostRow>(
-    `SELECT DISTINCT ON (p.id) ${LIST_SELECT}, p."bodyHtml" AS body_html
+    `SELECT DISTINCT ON (p.id) ${LIST_SELECT}, ${READING_MINUTES_SQL}
      FROM "BlogPost" p
      INNER JOIN "BlogPostTag" pt ON pt."postId" = p.id
      LEFT JOIN "MediaAsset" fm ON fm.id = p."featuredMediaId"
@@ -309,7 +372,7 @@ export async function relatedPublishedPosts(
        AND p.id <> $1
        AND pt."tagId" = ANY($2::text[])
      ORDER BY p.id, p."publishedAt" DESC NULLS LAST`,
-    [post.id, tagIds],
+    [postId, tagIds],
   );
 
   // Re-sort by publish date after DISTINCT ON
@@ -321,7 +384,19 @@ export async function relatedPublishedPosts(
 
   const sliced = rows.slice(0, count);
   const tags = await tagsByPostIds(sliced.map((r) => r.id));
-  return sliced.map((row) => toListItem(row, tags.get(row.id) ?? [], row.body_html));
+  return sliced.map((row) => toListItem(row, tags.get(row.id) ?? []));
+}
+
+export async function relatedPublishedPosts(
+  post: BlogPostDetail,
+  count = 3,
+): Promise<BlogPostListItem[]> {
+  const tagIds = post.tags.map((t) => t.id);
+  return unstable_cache(
+    () => relatedPublishedPostsUncached(post.id, post.slug, tagIds, count),
+    ['blog-related', post.id, tagIds.slice().sort().join(','), String(count)],
+    { tags: [BLOG_CACHE_TAG], revalidate: BLOG_REVALIDATE_SEC },
+  )();
 }
 
 export function buildBlogJsonLd(
